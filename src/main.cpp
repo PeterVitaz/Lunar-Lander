@@ -14,6 +14,8 @@
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_GFX.h>
 #include "DSEG7_Classic_Mini_Regular_15.h"
+#include <Adafruit_SHT31.h>
+
 
 const char* ntpServer = "pool.ntp.org";
 const long  gmtOffset_sec = 1 * 3600; // GMT+1
@@ -30,6 +32,14 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 
 // A GFX 1-bit canvas context for graphics
 GFXcanvas1 canvas(128, 32);
+
+
+// SHT31 sensor
+bool enableHeater = false;
+uint8_t loopCnt = 0;
+
+Adafruit_SHT31 sht31 = Adafruit_SHT31();
+
 
 void connectToWiFi() {
   Serial.print("Connecting to WiFi network: ");
@@ -122,6 +132,18 @@ void setup() {
   configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
   printLocalTime();
   disconnectWifi();
+
+  Serial.println("SHT31 test");
+  if (! sht31.begin(0x44)) {   // Set to 0x45 for alternate i2c addr
+    Serial.println("Couldn't find SHT31");
+    while (1) delay(1);
+  }
+
+  Serial.print("Heater Enabled State: ");
+  if (sht31.isHeaterEnabled())
+    Serial.println("ENABLED");
+  else
+    Serial.println("DISABLED");
 }
 
 void loop() {
@@ -130,6 +152,12 @@ void loop() {
     Serial.println("Failed to obtain time");
   }
   Serial.println(&timeinfo, "%H:%M:%S");
+
+  float t = sht31.readTemperature();
+  float h = sht31.readHumidity();
+
+  
+  
   
   canvas.fillScreen(0);
   canvas.setTextColor(SSD1306_WHITE, SSD1306_BLACK);       // Draw white text
@@ -141,6 +169,7 @@ void loop() {
   canvas.setCursor(0, 0);            // Start at top-left corner
   canvas.print("/////");
   canvas.setFont(&DSEG7_Classic_Mini_Regular_15);
+  // Display hours, minutes and seconds in 3 rows
   canvas.setCursor(5, 40);
   canvas.print(&timeinfo, "%H");
 
@@ -149,11 +178,52 @@ void loop() {
 
   canvas.setCursor(5, 80);
   canvas.print(&timeinfo, "%S");
+
+  canvas.setFont();
+  canvas.setTextSize(1);
+
+  if (! isnan(t)) {  // check if 'is not a number'
+    Serial.print("Temp *C = "); Serial.print(int(round(t))); Serial.print("\t\t");
+    canvas.setCursor(0, 90);
+    canvas.print("  ");
+    canvas.print(int(round(t)));
+    canvas.print("C");
+  } else { 
+    Serial.println("Failed to read temperature");
+  }
+  
+  if (! isnan(h)) {  // check if 'is not a number'
+    Serial.print("Hum. % = "); Serial.println(int(round(h)));
+    canvas.setCursor(0, 105);
+    canvas.print("  ");
+    canvas.print(int(round(h)));
+    canvas.print("%");
+    //canvas.setCursor(0, 120);
+    //canvas.print("");canvas.print(pressure_hPa);canvas.print("hPa");
+  } else { 
+    Serial.println("Failed to read humidity");
+  }
+    
   display.drawBitmap(0,0,canvas.getBuffer(),128,32,1,0);
   display.display();
 
 
 
   delay(1000);
-  //printLocalTime();
+ 
+  // Toggle heater enabled state every 30 seconds
+  // An ~3.0 degC temperature increase can be noted when heater is enabled
+  if (loopCnt >= 60) {
+    enableHeater = !enableHeater;
+    sht31.heater(enableHeater);
+    Serial.print("Heater Enabled State: ");
+    if (sht31.isHeaterEnabled())
+      Serial.println("ENABLED");
+    else
+      Serial.println("DISABLED");
+
+    loopCnt = 0;
+  }
+  loopCnt++;
+
 }
