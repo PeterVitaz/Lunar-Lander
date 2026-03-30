@@ -11,11 +11,25 @@
 #include <WiFi.h>
 #include "time.h"
 #include "secrets.h"
-
+#include <Adafruit_SSD1306.h>
+#include <Adafruit_GFX.h>
+#include "DSEG7_Classic_Mini_Regular_15.h"
 
 const char* ntpServer = "pool.ntp.org";
-const long  gmtOffset_sec = 0;
+const long  gmtOffset_sec = 1 * 3600; // GMT+1
 const int   daylightOffset_sec = 3600;
+
+struct tm timeinfo;
+
+// OLED display settings
+#define SCREEN_WIDTH 128 // OLED display width, in pixels
+#define SCREEN_HEIGHT 32 // OLED display height, in pixels
+#define OLED_RESET     -1 // Reset pin # (or -1 if sharing Arduino reset pin)
+#define SCREEN_ADDRESS 0x3C ///< See datasheet for Address; 0x3D for 128x64, 0x3C for 128x32
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
+
+// A GFX 1-bit canvas context for graphics
+GFXcanvas1 canvas(128, 32);
 
 void connectToWiFi() {
   Serial.print("Connecting to WiFi network: ");
@@ -39,7 +53,7 @@ void disconnectWifi(){
 }
 
 void printLocalTime(){
-  struct tm timeinfo;
+  
   if(!getLocalTime(&timeinfo)){
     Serial.println("Failed to obtain time");
     return;
@@ -92,6 +106,16 @@ void setup() {
   delay(100);
   Serial.println("Lunar Lander Starting...");
 
+  // SSD1306_SWITCHCAPVCC = generate display voltage from 3.3V internally
+  if(!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
+    Serial.println(F("SSD1306 allocation failed"));
+    for(;;); // Don't proceed, loop forever
+  }
+
+  // Clear the buffer
+  display.clearDisplay();  
+  display.display();      // REFRESH DISPLAY Drawing operations are not visible until this function is called.
+
  connectToWiFi();
 
  // Init and get the time
@@ -101,6 +125,35 @@ void setup() {
 }
 
 void loop() {
+  // get local time
+  if(!getLocalTime(&timeinfo)){
+    Serial.println("Failed to obtain time");
+  }
+  Serial.println(&timeinfo, "%H:%M:%S");
+  
+  canvas.fillScreen(0);
+  canvas.setTextColor(SSD1306_WHITE, SSD1306_BLACK);       // Draw white text
+  canvas.setRotation(1);
+  canvas.drawLine(0, 10, 32, 10, SSD1306_WHITE);
+  canvas.drawLine(0, 84, 32, 84, SSD1306_WHITE);
+  canvas.setFont();
+  canvas.setTextSize(1);
+  canvas.setCursor(0, 0);            // Start at top-left corner
+  canvas.print("/////");
+  canvas.setFont(&DSEG7_Classic_Mini_Regular_15);
+  canvas.setCursor(5, 40);
+  canvas.print(&timeinfo, "%H");
+
+  canvas.setCursor(5, 60);
+  canvas.print(&timeinfo, "%M");
+
+  canvas.setCursor(5, 80);
+  canvas.print(&timeinfo, "%S");
+  display.drawBitmap(0,0,canvas.getBuffer(),128,32,1,0);
+  display.display();
+
+
+
   delay(1000);
-  printLocalTime();
+  //printLocalTime();
 }
