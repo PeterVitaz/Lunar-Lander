@@ -14,7 +14,35 @@
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_GFX.h>
 #include "DSEG7_Classic_Mini_Regular_15.h"
+#include "TomThumb.h"
 #include <Adafruit_SHT31.h>
+
+#define RED_LED   D6
+#define GREEN_LED D2
+#define speakerPin D0
+
+int notes[] = 
+{0,
+/* C,  C#,   D,  D#,   E,   F,  F#,   G,  G#,   A,  A#,   B */
+3817,3597,3401,3205,3030,2857,2703,2551,2404,2273,2146,2024,   // 3 (1-12)
+1908,1805,1701,1608,1515,1433,1351,1276,1205,1136,1073,1012,   // 4 (13-24)
+ 956, 903, 852, 804, 759, 716, 676, 638, 602, 568, 536, 506,   // 5 (25-37)
+ 478, 451, 426, 402, 379, 358, 338, 319, 301, 284, 268, 253,   // 6 (38-50)
+ 239, 226, 213, 201, 190, 179, 169, 159, 151, 142, 134, 127 }; // 7 (51-62)
+
+#define NOTE_G3  2551
+#define NOTE_G4  1276
+#define NOTE_C5  956
+#define NOTE_E5  759
+#define NOTE_G5  638
+#define RELEASE  20
+#define BPM      100
+
+// notes in the melody:
+int melody[] = {NOTE_E5,NOTE_E5,0,NOTE_E5,0,NOTE_C5,NOTE_E5,0,NOTE_G5,0,0,NOTE_G4};
+
+// note durations: 4 = quarter note, 2 = half note, etc.:
+int noteDurations[] = {4,4,4,4,4,4,4,4,4,2,4,4};
 
 
 const char* ntpServer = "pool.ntp.org";
@@ -40,8 +68,14 @@ uint8_t loopCnt = 0;
 
 Adafruit_SHT31 sht31 = Adafruit_SHT31();
 
+int prevSecond = 0;
 
-void connectToWiFi() {
+/**************************************************************************
+  Functions
+  **************************************************************************/
+boolean connectToWiFi() {
+  int counter = 0;
+
   Serial.print("Connecting to WiFi network: ");
   Serial.println(ssid);
 
@@ -50,11 +84,17 @@ void connectToWiFi() {
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
+    counter++;
+    if (counter > 20) {
+      Serial.println("\nFailed to connect to WiFi");
+      return false; 
+    }
   }
 
   Serial.println("\nWiFi connected!");
   Serial.print("IP address: ");
   Serial.println(WiFi.localIP());
+  return true;
 }
 
 void disconnectWifi(){
@@ -116,6 +156,32 @@ void setup() {
   delay(100);
   Serial.println("Lunar Lander Starting...");
 
+  pinMode(GREEN_LED,OUTPUT);  //external LED active high
+  pinMode(RED_LED,OUTPUT);    //external LED active high
+  
+  for (int thisNote = 0; thisNote < 12; thisNote++) {
+
+     // to calculate the note duration, take one second
+     // divided by the note type.
+     // e.g. quarter note = 1000 / 4, eighth note = 1000/8, etc.
+     int noteDuration = 60*1000/BPM/noteDurations[thisNote];
+     tone(speakerPin, (melody[thisNote]!=0)?(500000/melody[thisNote]):0,noteDuration-RELEASE);
+
+     // blocking delay needed because tone() does not block
+     delay(noteDuration);
+  }
+  noTone(speakerPin);
+  digitalWrite(speakerPin,LOW);
+//  tone(speakerPin,1000,100);
+//  delay(50);
+//  tone(speakerPin,4000,200);
+
+  //turn OFF all LEDs
+  digitalWrite(GREEN_LED,LOW);
+  digitalWrite(RED_LED,LOW);
+  
+  pinMode(speakerPin,OUTPUT);
+
   // SSD1306_SWITCHCAPVCC = generate display voltage from 3.3V internally
   if(!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
     Serial.println(F("SSD1306 allocation failed"));
@@ -126,12 +192,39 @@ void setup() {
   display.clearDisplay();  
   display.display();      // REFRESH DISPLAY Drawing operations are not visible until this function is called.
 
- connectToWiFi();
+  bool status = connectToWiFi();
 
- // Init and get the time
-  configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
-  printLocalTime();
-  disconnectWifi();
+  if (status) {
+    Serial.println("Connected to WiFi, getting time...");
+    // Init and get the time
+    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+    prevSecond = timeinfo.tm_sec;
+    printLocalTime();
+    disconnectWifi();
+  } else {
+    Serial.println("Failed to connect to WiFi, proceeding without time sync..."); 
+    Serial.println("Setting time manually to 2026-03-30 12:00:00"); 
+    timeinfo.tm_year = 2026 - 1900; // tm_year is years since 1900
+    timeinfo.tm_mon = 3 - 1;        // tm_mon is months since January (0-11)
+    timeinfo.tm_mday = 30;          // tm_mday is day of the month (1-31)
+    timeinfo.tm_hour = 12;       // tm_hour is hours since midnight (0-23)
+    timeinfo.tm_min = 0;        // tm_min is minutes after the hour (0-59)
+    timeinfo.tm_sec = 0;        // tm_sec is seconds after the minute (0-59)
+    timeinfo.tm_isdst = 0;     // tm_isdst is Daylight Saving Time flag
+    
+    time_t t = mktime(&timeinfo);
+    if (t == -1) {
+        Serial.println("Failed to make time");
+    } else {
+        struct timeval now = { .tv_sec = t };
+        settimeofday(&now, NULL);
+        Serial.println("Time set manually.");
+    }
+    printLocalTime();
+
+  }
+ 
+  
 
   Serial.println("SHT31 test");
   if (! sht31.begin(0x44)) {   // Set to 0x45 for alternate i2c addr
@@ -147,83 +240,98 @@ void setup() {
 }
 
 void loop() {
-  // get local time
-  if(!getLocalTime(&timeinfo)){
-    Serial.println("Failed to obtain time");
-  }
-  Serial.println(&timeinfo, "%H:%M:%S");
+    // get local time
+    if(!getLocalTime(&timeinfo)){
+        Serial.println("Failed to obtain time");
+    } else {
+        if (timeinfo.tm_sec == prevSecond) {
+            delay(200); // Avoid multiple prints within the same second
+        } else {
+            Serial.println(&timeinfo, "%H:%M:%S");
 
-  float t = sht31.readTemperature();
-  float h = sht31.readHumidity();
-
-  
-  
-  
-  canvas.fillScreen(0);
-  canvas.setTextColor(SSD1306_WHITE, SSD1306_BLACK);       // Draw white text
-  canvas.setRotation(1);
-  canvas.drawLine(0, 10, 32, 10, SSD1306_WHITE);
-  canvas.drawLine(0, 84, 32, 84, SSD1306_WHITE);
-  canvas.setFont();
-  canvas.setTextSize(1);
-  canvas.setCursor(0, 0);            // Start at top-left corner
-  canvas.print("/////");
-  canvas.setFont(&DSEG7_Classic_Mini_Regular_15);
-  // Display hours, minutes and seconds in 3 rows
-  canvas.setCursor(5, 40);
-  canvas.print(&timeinfo, "%H");
-
-  canvas.setCursor(5, 60);
-  canvas.print(&timeinfo, "%M");
-
-  canvas.setCursor(5, 80);
-  canvas.print(&timeinfo, "%S");
-
-  canvas.setFont();
-  canvas.setTextSize(1);
-
-  if (! isnan(t)) {  // check if 'is not a number'
-    Serial.print("Temp *C = "); Serial.print(int(round(t))); Serial.print("\t\t");
-    canvas.setCursor(0, 90);
-    canvas.print("  ");
-    canvas.print(int(round(t)));
-    canvas.print("C");
-  } else { 
-    Serial.println("Failed to read temperature");
-  }
-  
-  if (! isnan(h)) {  // check if 'is not a number'
-    Serial.print("Hum. % = "); Serial.println(int(round(h)));
-    canvas.setCursor(0, 105);
-    canvas.print("  ");
-    canvas.print(int(round(h)));
-    canvas.print("%");
-    //canvas.setCursor(0, 120);
-    //canvas.print("");canvas.print(pressure_hPa);canvas.print("hPa");
-  } else { 
-    Serial.println("Failed to read humidity");
-  }
+            float t = sht31.readTemperature();
+            float h = sht31.readHumidity();
     
-  display.drawBitmap(0,0,canvas.getBuffer(),128,32,1,0);
-  display.display();
+            canvas.fillScreen(0);
+            canvas.setTextColor(SSD1306_WHITE, SSD1306_BLACK);       // Draw white text
+            canvas.setRotation(1);
+            canvas.drawLine(0, 10, 32, 10, SSD1306_WHITE);
+            canvas.drawLine(0, 84, 32, 84, SSD1306_WHITE);
+            canvas.setFont();
+            canvas.setTextSize(1);
+            canvas.setCursor(0, 0);            // Start at top-left corner
+            canvas.print("/////");
+            canvas.setFont(&DSEG7_Classic_Mini_Regular_15);
+            // Display hours, minutes and seconds in 3 rows
+            canvas.setCursor(5, 40);
+            canvas.print(&timeinfo, "%H");
 
+            canvas.setCursor(5, 60);
+            canvas.print(&timeinfo, "%M");
 
+            canvas.setCursor(5, 80);
+            canvas.print(&timeinfo, "%S");
 
-  delay(1000);
- 
-  // Toggle heater enabled state every 30 seconds
-  // An ~3.0 degC temperature increase can be noted when heater is enabled
-  if (loopCnt >= 60) {
-    enableHeater = !enableHeater;
-    sht31.heater(enableHeater);
-    Serial.print("Heater Enabled State: ");
-    if (sht31.isHeaterEnabled())
-      Serial.println("ENABLED");
-    else
-      Serial.println("DISABLED");
+            canvas.setFont();
+            canvas.setTextSize(1);
 
-    loopCnt = 0;
-  }
-  loopCnt++;
+            if (! isnan(t)) {  // check if 'is not a number'
+                Serial.print("Temp *C = "); Serial.print(int(round(t))); Serial.print("\t\t");
+                canvas.setCursor(0, 90);
+                canvas.print("  ");
+                canvas.print(int(round(t)));
+                canvas.print("C");
+            } else { 
+                Serial.println("Failed to read temperature");
+            }
+  
+            if (! isnan(h)) {  // check if 'is not a number'
+                Serial.print("Hum. % = "); Serial.println(int(round(h)));
+                canvas.setCursor(0, 105);
+                canvas.print("  ");
+                canvas.print(int(round(h)));
+                canvas.print("%");
+                //canvas.setCursor(0, 120);
+                //canvas.print("");canvas.print(pressure_hPa);canvas.print("hPa");
+            } else { 
+                Serial.println("Failed to read humidity");
+            }
+
+            canvas.setCursor(0, 120);
+            canvas.setFont(&TomThumb); // Select custom font
+            canvas.setTextSize(1);
+            canvas.print(&timeinfo, "%d/%m/%y");
+            //canvas.print(&timeinfo, "%x");
+            display.drawBitmap(0,0,canvas.getBuffer(),128,32,1,0);
+            display.display();
+
+            if (timeinfo.tm_sec % 5 == 0) {
+                Serial.println("Blinking red LED every 5 seconds");
+                digitalWrite(RED_LED,HIGH);
+                delay(5);
+                digitalWrite(RED_LED,LOW);
+            }
+            
+     
+            // Toggle heater enabled state every 30 seconds
+            // An ~3.0 degC temperature increase can be noted when heater is enabled
+            if (loopCnt >= 30) {
+                enableHeater = !enableHeater;
+                sht31.heater(enableHeater);
+                Serial.print("Heater Enabled State: ");
+                if (sht31.isHeaterEnabled())
+                    Serial.println("ENABLED");
+                else
+                    Serial.println("DISABLED");
+
+                loopCnt = 0;
+            }
+            loopCnt++;
+
+            prevSecond = timeinfo.tm_sec;
+        }
+    }
+  
+    //delay(990);
 
 }
