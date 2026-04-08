@@ -16,6 +16,9 @@
 #include "DSEG7_Classic_Mini_Regular_15.h"
 #include "TomThumb.h"
 #include <Adafruit_SHT31.h>
+#include "FS.h"
+#include "SD.h"
+#include "SPI.h"
 
 #define RED_LED   D6
 #define GREEN_LED D2
@@ -61,6 +64,10 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 // A GFX 1-bit canvas context for graphics
 GFXcanvas1 canvas(128, 32);
 
+// Terminal output settings
+int lineCount = 0;
+const int MAX_LINES = 4;
+String terminalLines[MAX_LINES];
 
 // SHT31 sensor
 bool enableHeater = false;
@@ -71,110 +78,60 @@ Adafruit_SHT31 sht31 = Adafruit_SHT31();
 int prevSecond = 0;
 
 /**************************************************************************
-  Functions
+  Declaration of Functions
   **************************************************************************/
-boolean connectToWiFi() {
-  int counter = 0;
+boolean connectToWiFi();
+void disconnectWifi();
+void printLocalTime();  
+void updateDisplay();
+void addToTerminal(String newText); 
 
-  Serial.print("Connecting to WiFi network: ");
-  Serial.println(ssid);
 
-  WiFi.begin(ssid, pass);
 
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-    counter++;
-    if (counter > 20) {
-      Serial.println("\nFailed to connect to WiFi");
-      return false; 
-    }
-  }
 
-  Serial.println("\nWiFi connected!");
-  Serial.print("IP address: ");
-  Serial.println(WiFi.localIP());
-  return true;
-}
-
-void disconnectWifi(){
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-}
-
-void printLocalTime(){
-  
-  if(!getLocalTime(&timeinfo)){
-    Serial.println("Failed to obtain time");
-    return;
-  }
-
-  /*
-  The tm structure contains a calendar date and time broken down into its components:
-
-  tm_sec: seconds after the minute;
-  tm_min: minutes after the hour;
-  tm_hour: hours since midnight;
-  tm_mday: day of the month;
-  tm_year: years since 1900;
-  tm_wday: days since Sunday;
-  tm_yday: days since January 1;
-  tm_isdst: Daylight Saving Time flag;
-  */
-  
-  Serial.println(&timeinfo);
-  Serial.println(&timeinfo, "%A, %B %d %Y %H:%M:%S");
-  Serial.print("Day of week: ");
-  Serial.println(&timeinfo, "%A");
-  Serial.print("Month: ");
-  Serial.println(&timeinfo, "%B");
-  Serial.print("Day of Month: ");
-  Serial.println(&timeinfo, "%d");
-  Serial.print("Year: ");
-  Serial.println(&timeinfo, "%Y");
-  Serial.print("Hour: ");
-  Serial.println(&timeinfo, "%H");
-  Serial.print("Hour (12 hour format): ");
-  Serial.println(&timeinfo, "%I");
-  Serial.print("Minute: ");
-  Serial.println(&timeinfo, "%M");
-  Serial.print("Second: ");
-  Serial.println(&timeinfo, "%S");
-
-  Serial.println("Time variables");
-  char timeHour[3];
-  strftime(timeHour,3, "%H", &timeinfo);
-  Serial.println(timeHour);
-  char timeWeekDay[10];
-  strftime(timeWeekDay,10, "%A", &timeinfo);
-  Serial.println(timeWeekDay);
-  Serial.println();
-}
-
+/**************************************************************************
+  SETUP AND LOOP
+  **************************************************************************/
 void setup() {
-  Serial.begin(115200);
-  delay(100);
-  Serial.println("Lunar Lander Starting...");
+    Serial.begin(115200);
+    delay(100);
+    Serial.println("Lunar Lander Starting...");
 
-  pinMode(GREEN_LED,OUTPUT);  //external LED active high
-  pinMode(RED_LED,OUTPUT);    //external LED active high
+    // SSD1306_SWITCHCAPVCC = generate display voltage from 3.3V internally
+    if(!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
+        Serial.println(F("SSD1306 allocation failed"));
+        for(;;); // Don't proceed, loop forever
+    }
+
+    // Clear the buffer
+    display.clearDisplay();  
+    display.setTextSize(1);      // Normal 1:1 pixel scale
+    display.setTextColor(SSD1306_WHITE); // Draw white text
+    display.println("Lunar Lander");
+    display.display();      // REFRESH DISPLAY Drawing operations are not visible until this function is called.
+    delay(2000);
+
+    addToTerminal(String("Lunar Lander Starting..."));
+    
+    pinMode(GREEN_LED,OUTPUT);  //external LED active high
+    pinMode(RED_LED,OUTPUT);    //external LED active high
   
-  for (int thisNote = 0; thisNote < 12; thisNote++) {
+    for (int thisNote = 0; thisNote < 12; thisNote++) {
 
-     // to calculate the note duration, take one second
-     // divided by the note type.
-     // e.g. quarter note = 1000 / 4, eighth note = 1000/8, etc.
-     int noteDuration = 60*1000/BPM/noteDurations[thisNote];
-     tone(speakerPin, (melody[thisNote]!=0)?(500000/melody[thisNote]):0,noteDuration-RELEASE);
+        // to calculate the note duration, take one second
+        // divided by the note type.
+        // e.g. quarter note = 1000 / 4, eighth note = 1000/8, etc.
+        int noteDuration = 60*1000/BPM/noteDurations[thisNote];
+        tone(speakerPin, (melody[thisNote]!=0)?(500000/melody[thisNote]):0,noteDuration-RELEASE);
 
-     // blocking delay needed because tone() does not block
-     delay(noteDuration);
-  }
-  noTone(speakerPin);
-  digitalWrite(speakerPin,LOW);
-//  tone(speakerPin,1000,100);
-//  delay(50);
-//  tone(speakerPin,4000,200);
+        // blocking delay needed because tone() does not block
+        delay(noteDuration);
+    }
+    noTone(speakerPin);
+    digitalWrite(speakerPin,LOW);
+    //  tone(speakerPin,1000,100);
+    //  delay(50);
+    //  tone(speakerPin,4000,200);
 
   //turn OFF all LEDs
   digitalWrite(GREEN_LED,LOW);
@@ -182,20 +139,45 @@ void setup() {
   
   pinMode(speakerPin,OUTPUT);
 
-  // SSD1306_SWITCHCAPVCC = generate display voltage from 3.3V internally
-  if(!display.begin(SSD1306_SWITCHCAPVCC, SCREEN_ADDRESS)) {
-    Serial.println(F("SSD1306 allocation failed"));
-    for(;;); // Don't proceed, loop forever
+  
+
+    // SD card initialization
+    if (!SD.begin()) {
+        Serial.println("Card Mount Failed");
+        addToTerminal(String("Card Mount Failed"));
+        return;
+    }
+    uint8_t cardType = SD.cardType();
+
+    if (cardType == CARD_NONE) {
+        Serial.println("No SD card attached");
+        addToTerminal(String("No SD card attached"));
+        return;
+    }
+
+  Serial.print("SD Card Type: ");
+  addToTerminal(String("SD Card Type: "));
+  if (cardType == CARD_MMC) {
+    Serial.println("MMC");
+    addToTerminal(String("MMC"));
+  } else if (cardType == CARD_SD) {
+    Serial.println("SDSC");
+    addToTerminal(String("SDSC"));
+  } else if (cardType == CARD_SDHC) {
+    Serial.println("SDHC");
+    addToTerminal(String("SDHC"));
+  } else {
+    Serial.println("UNKNOWN");
+    addToTerminal(String("UNKNOWN"));
   }
 
-  // Clear the buffer
-  display.clearDisplay();  
-  display.display();      // REFRESH DISPLAY Drawing operations are not visible until this function is called.
+
 
   bool status = connectToWiFi();
 
   if (status) {
     Serial.println("Connected to WiFi, getting time...");
+    addToTerminal(String("Connected to WiFi, getting time..."));
     // Init and get the time
     configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
     prevSecond = timeinfo.tm_sec;
@@ -204,6 +186,8 @@ void setup() {
   } else {
     Serial.println("Failed to connect to WiFi, proceeding without time sync..."); 
     Serial.println("Setting time manually to 2026-03-30 12:00:00"); 
+    addToTerminal(String("Failed to connect to WiFi, proceeding without time sync..."));
+    addToTerminal(String("Setting time manually to 2026-03-30 12:00:00"));
     timeinfo.tm_year = 2026 - 1900; // tm_year is years since 1900
     timeinfo.tm_mon = 3 - 1;        // tm_mon is months since January (0-11)
     timeinfo.tm_mday = 30;          // tm_mday is day of the month (1-31)
@@ -215,10 +199,12 @@ void setup() {
     time_t t = mktime(&timeinfo);
     if (t == -1) {
         Serial.println("Failed to make time");
+        addToTerminal(String("Failed to make time"));
     } else {
         struct timeval now = { .tv_sec = t };
         settimeofday(&now, NULL);
         Serial.println("Time set manually.");
+        addToTerminal(String("Time set manually."));
     }
     printLocalTime();
 
@@ -227,9 +213,11 @@ void setup() {
   
 
   Serial.println("SHT31 test");
+  addToTerminal(String("SHT31 test"));
   if (! sht31.begin(0x44)) {   // Set to 0x45 for alternate i2c addr
-    Serial.println("Couldn't find SHT31");
-    while (1) delay(1);
+      Serial.println("Couldn't find SHT31");
+      addToTerminal(String("Couldn't find SHT31"));
+      while (1) delay(1);
   }
 
   Serial.print("Heater Enabled State: ");
@@ -243,11 +231,13 @@ void loop() {
     // get local time
     if(!getLocalTime(&timeinfo)){
         Serial.println("Failed to obtain time");
+        //addToTerminal(String("Failed to obtain time"));
     } else {
         if (timeinfo.tm_sec == prevSecond) {
             delay(200); // Avoid multiple prints within the same second
         } else {
             Serial.println(&timeinfo, "%H:%M:%S");
+            //addToTerminal(String("Time: ") + String(timeinfo.tm_hour) + ":" + String(timeinfo.tm_min) + ":" + String(timeinfo.tm_sec));
 
             float t = sht31.readTemperature();
             float h = sht31.readHumidity();
@@ -334,4 +324,115 @@ void loop() {
   
     //delay(990);
 
+}
+
+
+/**************************************************************************
+  Definition of Functions
+  **************************************************************************/
+boolean connectToWiFi() {
+    int counter = 0;
+
+    Serial.print("Connecting to WiFi network: ");
+    Serial.println(ssid);
+    //addToTerminal(String("Connecting to WiFi network: "));
+    //addToTerminal(String(ssid));
+
+    WiFi.begin(ssid, pass);
+
+    while (WiFi.status() != WL_CONNECTED) {
+        delay(500);
+        Serial.print(".");
+        counter++;
+        if (counter > 20) {
+        Serial.println("\nFailed to connect to WiFi");
+        addToTerminal(String("\nFailed to connect to WiFi"));
+        return false; 
+        }
+    }
+
+    Serial.println("\nWiFi connected!");
+    Serial.print("IP address: ");
+    Serial.println(WiFi.localIP());
+    addToTerminal(String("\nWiFi connected!"));
+    addToTerminal(String("IP address: "));    
+    addToTerminal(WiFi.localIP().toString());
+    return true;
+}
+
+void disconnectWifi(){
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+}
+
+void printLocalTime(){
+  
+  if(!getLocalTime(&timeinfo)){
+    Serial.println("Failed to obtain time");
+    return;
+  }
+
+  /*
+  The tm structure contains a calendar date and time broken down into its components:
+
+  tm_sec: seconds after the minute;
+  tm_min: minutes after the hour;
+  tm_hour: hours since midnight;
+  tm_mday: day of the month;
+  tm_year: years since 1900;
+  tm_wday: days since Sunday;
+  tm_yday: days since January 1;
+  tm_isdst: Daylight Saving Time flag;
+  */
+  
+  Serial.println(&timeinfo);
+  Serial.println(&timeinfo, "%A, %B %d %Y %H:%M:%S");
+  Serial.print("Day of week: ");
+  Serial.println(&timeinfo, "%A");
+  Serial.print("Month: ");
+  Serial.println(&timeinfo, "%B");
+  Serial.print("Day of Month: ");
+  Serial.println(&timeinfo, "%d");
+  Serial.print("Year: ");
+  Serial.println(&timeinfo, "%Y");
+  Serial.print("Hour: ");
+  Serial.println(&timeinfo, "%H");
+  Serial.print("Hour (12 hour format): ");
+  Serial.println(&timeinfo, "%I");
+  Serial.print("Minute: ");
+  Serial.println(&timeinfo, "%M");
+  Serial.print("Second: ");
+  Serial.println(&timeinfo, "%S");
+
+  Serial.println("Time variables");
+  char timeHour[3];
+  strftime(timeHour,3, "%H", &timeinfo);
+  Serial.println(timeHour);
+  char timeWeekDay[10];
+  strftime(timeWeekDay,10, "%A", &timeinfo);
+  Serial.println(timeWeekDay);
+  Serial.println();
+}
+
+void updateDisplay() {
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  for(int i = 0; i < MAX_LINES; i++){
+    display.println(terminalLines[i]);
+  }
+  display.display();
+}
+
+void addToTerminal(String newText){
+  if (lineCount < MAX_LINES) {
+    terminalLines[lineCount] = newText;
+    lineCount++;
+  } else {
+    // Shift all lines up by one
+    for (int i = 0; i < MAX_LINES - 1; i++) {
+      terminalLines[i] = terminalLines[i + 1];
+    }
+    terminalLines[MAX_LINES - 1] = newText;
+  }
+  updateDisplay();
 }
