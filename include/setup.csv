@@ -1,0 +1,5 @@
+# csv configuration file
+# ssid, password, Alarm Hour, Alarm Minute, Alarm Days
+# Alarm Days: Enable, Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday
+# Example: MyWiFi, MyPassword, 7, 30, 0b10111110 (Alarm at 7:30 on Monday, Tuesday, Wednesday, Thursday, Friday)
+I2C_Ber,1pass!4ever,6,30,0b10111110

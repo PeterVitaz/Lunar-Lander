@@ -10,7 +10,7 @@
 
 #include <WiFi.h>
 #include "time.h"
-#include "secrets.h"
+//#include "secrets.h"
 #include <Adafruit_SSD1306.h>
 #include <Adafruit_GFX.h>
 #include "DSEG7_Classic_Mini_Regular_15.h"
@@ -77,6 +77,23 @@ Adafruit_SHT31 sht31 = Adafruit_SHT31();
 
 int prevSecond = 0;
 
+// Variable to store Name and Password WIFI
+char ssid[15];
+char password[15];
+// Settings bits: Enable, Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday
+struct {
+    int hour = 12;
+    int min = 0;
+    bool enable = false;
+    bool sunday = false;
+    bool monday = false;
+    bool tuesday = false;
+    bool wednesday = false;
+    bool thursday = false;
+    bool friday = false;
+    bool saturday = false;
+} myAlarm;
+
 /**************************************************************************
   Declaration of Functions
   **************************************************************************/
@@ -85,16 +102,15 @@ void disconnectWifi();
 void printLocalTime();  
 void updateDisplay();
 void addToTerminal(String newText); 
-
-
-
+void readFile(fs::FS &fs, const char *path);
 
 /**************************************************************************
   SETUP AND LOOP
   **************************************************************************/
 void setup() {
+    delay(1000); // Wait for a moment to ensure everything is ready
     Serial.begin(115200);
-    delay(100);
+    delay(1000);
     Serial.println("Lunar Lander Starting...");
 
     // SSD1306_SWITCHCAPVCC = generate display voltage from 3.3V internally
@@ -116,6 +132,7 @@ void setup() {
     pinMode(GREEN_LED,OUTPUT);  //external LED active high
     pinMode(RED_LED,OUTPUT);    //external LED active high
   
+    digitalWrite(speakerPin,LOW);
     for (int thisNote = 0; thisNote < 12; thisNote++) {
 
         // to calculate the note duration, take one second
@@ -127,19 +144,18 @@ void setup() {
         // blocking delay needed because tone() does not block
         delay(noteDuration);
     }
+
     noTone(speakerPin);
-    digitalWrite(speakerPin,LOW);
+    
     //  tone(speakerPin,1000,100);
     //  delay(50);
     //  tone(speakerPin,4000,200);
 
-  //turn OFF all LEDs
-  digitalWrite(GREEN_LED,LOW);
-  digitalWrite(RED_LED,LOW);
-  
-  pinMode(speakerPin,OUTPUT);
-
-  
+    //turn OFF all LEDs
+    digitalWrite(GREEN_LED,LOW);
+    digitalWrite(RED_LED,LOW);
+    
+    //pinMode(speakerPin,OUTPUT);
 
     // SD card initialization
     if (!SD.begin()) {
@@ -155,76 +171,76 @@ void setup() {
         return;
     }
 
-  Serial.print("SD Card Type: ");
-  addToTerminal(String("SD Card Type: "));
-  if (cardType == CARD_MMC) {
-    Serial.println("MMC");
-    addToTerminal(String("MMC"));
-  } else if (cardType == CARD_SD) {
-    Serial.println("SDSC");
-    addToTerminal(String("SDSC"));
-  } else if (cardType == CARD_SDHC) {
-    Serial.println("SDHC");
-    addToTerminal(String("SDHC"));
-  } else {
-    Serial.println("UNKNOWN");
-    addToTerminal(String("UNKNOWN"));
-  }
-
-
-
-  bool status = connectToWiFi();
-
-  if (status) {
-    Serial.println("Connected to WiFi, getting time...");
-    addToTerminal(String("Connected to WiFi, getting time..."));
-    // Init and get the time
-    configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
-    prevSecond = timeinfo.tm_sec;
-    printLocalTime();
-    disconnectWifi();
-  } else {
-    Serial.println("Failed to connect to WiFi, proceeding without time sync..."); 
-    Serial.println("Setting time manually to 2026-03-30 12:00:00"); 
-    addToTerminal(String("Failed to connect to WiFi, proceeding without time sync..."));
-    addToTerminal(String("Setting time manually to 2026-03-30 12:00:00"));
-    timeinfo.tm_year = 2026 - 1900; // tm_year is years since 1900
-    timeinfo.tm_mon = 3 - 1;        // tm_mon is months since January (0-11)
-    timeinfo.tm_mday = 30;          // tm_mday is day of the month (1-31)
-    timeinfo.tm_hour = 12;       // tm_hour is hours since midnight (0-23)
-    timeinfo.tm_min = 0;        // tm_min is minutes after the hour (0-59)
-    timeinfo.tm_sec = 0;        // tm_sec is seconds after the minute (0-59)
-    timeinfo.tm_isdst = 0;     // tm_isdst is Daylight Saving Time flag
-    
-    time_t t = mktime(&timeinfo);
-    if (t == -1) {
-        Serial.println("Failed to make time");
-        addToTerminal(String("Failed to make time"));
+    Serial.print("SD Card Type: ");
+    addToTerminal(String("SD Card Type: "));
+    if (cardType == CARD_MMC) {
+        Serial.println("MMC");
+        addToTerminal(String("MMC"));
+    } else if (cardType == CARD_SD) {
+        Serial.println("SDSC");
+        addToTerminal(String("SDSC"));
+    } else if (cardType == CARD_SDHC) {
+        Serial.println("SDHC");
+        addToTerminal(String("SDHC"));
     } else {
-        struct timeval now = { .tv_sec = t };
-        settimeofday(&now, NULL);
-        Serial.println("Time set manually.");
-        addToTerminal(String("Time set manually."));
+        Serial.println("UNKNOWN");
+        addToTerminal(String("UNKNOWN"));
     }
-    printLocalTime();
+    // Read setup values from CSV file on SD card
+    readFile(SD, "/setup.csv");
+    // Try to connect to WiFi and get time from NTP server
+    bool status = connectToWiFi();
 
-  }
- 
-  
+    if (status) {
+        Serial.println("Connected to WiFi, getting time...");
+        addToTerminal(String("Connected to WiFi, getting time..."));
+        // Init and get the time
+        configTime(gmtOffset_sec, daylightOffset_sec, ntpServer);
+        prevSecond = timeinfo.tm_sec;
+        printLocalTime();
+        disconnectWifi();
+    } else {
+        Serial.println("Failed to connect to WiFi, proceeding without time sync..."); 
+        Serial.println("Setting time manually to 2026-03-30 12:00:00"); 
+        addToTerminal(String("Failed to connect to WiFi, proceeding without time sync..."));
+        addToTerminal(String("Setting time manually to 2026-03-30 12:00:00"));
+        //delay(2000);
+        timeinfo.tm_year = 2026 - 1900; // tm_year is years since 1900
+        timeinfo.tm_mon = 3 - 1;        // tm_mon is months since January (0-11)
+        timeinfo.tm_mday = 30;          // tm_mday is day of the month (1-31)
+        timeinfo.tm_hour = 12;       // tm_hour is hours since midnight (0-23)
+        timeinfo.tm_min = 0;        // tm_min is minutes after the hour (0-59)
+        timeinfo.tm_sec = 0;        // tm_sec is seconds after the minute (0-59)
+        timeinfo.tm_isdst = 0;     // tm_isdst is Daylight Saving Time flag
+        
+        time_t t = mktime(&timeinfo);
+        if (t == -1) {
+            Serial.println("Failed to make time");
+            addToTerminal(String("Failed to make time"));
+        } else {
+            struct timeval now = { .tv_sec = t };
+            settimeofday(&now, NULL);
+            Serial.println("Time set manually.");
+            addToTerminal(String("Time set manually."));
+        }
+        printLocalTime();
 
-  Serial.println("SHT31 test");
-  addToTerminal(String("SHT31 test"));
-  if (! sht31.begin(0x44)) {   // Set to 0x45 for alternate i2c addr
-      Serial.println("Couldn't find SHT31");
-      addToTerminal(String("Couldn't find SHT31"));
-      while (1) delay(1);
-  }
+    }
+    
+    // Initialize SHT31 sensor
+    Serial.println("SHT31 test");
+    addToTerminal(String("SHT31 test"));
+    if (! sht31.begin(0x44)) {   // Set to 0x45 for alternate i2c addr
+        Serial.println("Couldn't find SHT31");
+        addToTerminal(String("Couldn't find SHT31"));
+        while (1) delay(1);
+    }
 
-  Serial.print("Heater Enabled State: ");
-  if (sht31.isHeaterEnabled())
-    Serial.println("ENABLED");
-  else
-    Serial.println("DISABLED");
+    Serial.print("Heater Enabled State: ");
+    if (sht31.isHeaterEnabled())
+        Serial.println("ENABLED");
+    else
+        Serial.println("DISABLED");
 }
 
 void loop() {
@@ -338,7 +354,7 @@ boolean connectToWiFi() {
     //addToTerminal(String("Connecting to WiFi network: "));
     //addToTerminal(String(ssid));
 
-    WiFi.begin(ssid, pass);
+    WiFi.begin(ssid, password);
 
     while (WiFi.status() != WL_CONNECTED) {
         delay(500);
@@ -435,4 +451,77 @@ void addToTerminal(String newText){
     terminalLines[MAX_LINES - 1] = newText;
   }
   updateDisplay();
+}
+
+void readFile(fs::FS &fs, const char *path) {
+  
+    // Buffer to store the line read from the file
+    String line = "";
+
+    Serial.printf("Reading file: %s\n", path);
+
+    File file = fs.open(path);
+    if (!file) {
+        Serial.println("Failed to open file for reading");
+        return;
+    }
+  
+    while (file.available()) {
+    
+        // Read one line
+        line = file.readStringUntil('\n');
+        // Ignore comments
+        if (line.charAt(0) != '#') {
+            
+            // Extract the first token
+            Serial.println(line);
+        
+            // Length (with one extra character for the null terminator)
+            int str_len = line.length() + 1; 
+
+            // Prepare the character array (the buffer) 
+            char char_array[str_len];
+
+            // Copy it over String to char array (buffer) 
+            line.toCharArray(char_array, str_len);
+
+            // Use strtok to split the line into tokens based on the comma delimiter
+            char * token = strtok(char_array, ",");
+            // Copy the first token to ssid and password variables, ensuring we don't exceed the buffer size
+            strncpy(ssid, token, sizeof(ssid) - 1);
+            ssid[sizeof(ssid) - 1] = '\0'; // Manually adding a terminating character
+            Serial.println(ssid);
+        
+            token = strtok(NULL, ",");
+        
+            strncpy(password, token, sizeof(password) - 1);
+            password[sizeof(password) - 1] = '\0'; // Manually adding a terminating character
+            Serial.println(password);
+            delay(1000);
+            token = strtok(NULL, ",");
+            // Convert the remaining tokens to alarm settings
+            myAlarm.hour = atoi(token); 
+            token = strtok(NULL, ",");
+            myAlarm.min = atoi(token); 
+            token = strtok(NULL, ",");
+            // Convert the binary string to an integer and extract the alarm settings using bitwise operations
+            int alarmSettings = (int)strtol(token + 2, NULL, 2);
+        
+            myAlarm.enable    = (alarmSettings & 0b10000000) == 0 ? false : true;
+            myAlarm.sunday    = (alarmSettings & 0b01000000) == 0 ? false : true;
+            myAlarm.monday    = (alarmSettings & 0b00100000) == 0 ? false : true;
+            myAlarm.tuesday   = (alarmSettings & 0b00010000) == 0 ? false : true;
+            myAlarm.wednesday = (alarmSettings & 0b00001000) == 0 ? false : true;
+            myAlarm.thursday  = (alarmSettings & 0b00000100) == 0 ? false : true;
+            myAlarm.friday    = (alarmSettings & 0b00000010) == 0 ? false : true;
+            myAlarm.saturday  = (alarmSettings & 0b00000001) == 0 ? false : true;
+            
+            while(token != NULL) {
+                //Serial.println(token);
+                token = strtok(NULL, ",");
+            }
+        }
+    }
+    Serial.println("File close.");
+    file.close();
 }
